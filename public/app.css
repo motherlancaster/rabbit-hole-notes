@@ -105,8 +105,11 @@ aside{top:auto;width:100%;height:58%;border-left:0;border-top:1px solid var(--li
 #g-card h2{font-size:28px;margin:0 0 18px}
 #g-card label{display:block;font-weight:700;margin-bottom:14px}
 #g-card input{display:block;width:100%;height:48px;margin-top:6px;border:0;border-radius:10px;padding:0 14px;font-size:16px;background:#fff;color:#2a0519}
-#g-go{width:100%;height:50px;background:#ff9ccb;color:#3a0520;font-weight:700;font-size:17px;border-radius:10px}#g-go:hover{background:#ffb9da}#g-go:disabled{opacity:.6}
+#g-go,#gc-go{width:100%;height:50px;background:#ff9ccb;color:#3a0520;font-weight:700;font-size:17px;border-radius:10px}#g-go:hover,#gc-go:hover{background:#ffb9da}#g-go:disabled,#gc-go:disabled{opacity:.6}
 #g-links{display:flex;flex-direction:column;align-items:flex-start;margin:10px 0 0 -10px}#g-links button{text-decoration:underline}
 #g-msg{min-height:1.5em;margin:14px 0 0!important}#g-msg.bad{color:#ffd76a;font-weight:700}#g-hint{font-weight:400;font-size:14px}
 #g-fine{font-size:14px!important;opacity:.85;margin-top:20px!important}
 @media(max-width:800px){#gate{grid-template-columns:minmax(0,1fr)}#gate ol{display:none}#gate section{padding:28px 22px}#g-card{min-height:0;justify-content:flex-start}}
+#gc-code{display:block;font:700 20px/1.6 "Courier Prime",monospace;background:#fff;color:#2a0519;border-radius:10px;padding:14px 16px;overflow-wrap:anywhere;user-select:all}
+#gc-act{display:flex;gap:8px;margin:10px 0}#gc-act button{border:1px solid #ff9ccb;flex:1}
+#g-card #gc-l{display:flex;align-items:center;gap:12px;min-height:44px}#g-card #gc-l input{width:22px;height:22px;margin:0;accent-color:#ff9ccb;flex:none}

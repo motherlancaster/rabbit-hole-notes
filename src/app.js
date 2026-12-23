@@ -1,4 +1,5 @@
 import * as auth from '@netlify/identity';
+import * as vault from './vault.js';
 const $=i=>document.getElementById(i),main=document.querySelector('main'),root=document.documentElement;
 const ic=(d)=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const P={right:'<path d="m9 5 7 7-7 7"/>',fold:'<path d="M4 12h16M8 4l4 4 4-4M8 20l4-4 4 4"/>',unfold:'<path d="M4 12h16M8 7l4-4 4 4M8 17l4 4 4-4"/>',look:'<path d="M12 3a9 9 0 1 0 0 18c2 0 2-1.500 1.500-2.500-.8-1.500.2-2.500 1.500-2.500h2a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><path d="M7.500 12h.01M9.500 7.800h.01M14.500 7.800h.01"/>',more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',today:'<path d="M4 6h16v14H4zM4 10.500h16M8 3v4M16 3v4"/>',out:'<path d="M20 5H4M20 19H4M20 12h-9M7 9l-3 3 3 3"/>',in:'<path d="M20 5H4M20 19H4M20 12h-9M4 9l3 3-3 3"/>',up:'<path d="M12 19V5M6 11l6-6 6 6"/>',down:'<path d="M12 5v14M6 13l6 6 6-6"/>',pic:'<path d="M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4"/><path d="M15.500 9h.01" stroke-width="2.500"/>',link:'<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',done:'<path d="m5 13 4 4L19 7"/>',del:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',undo:'<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>',redo:'<path d="m16 5 4 4-4 4M20 9H10a5 5 0 0 0 0 10h3"/>',col:'<path d="m6 17 6-13 6 13M8.200 12.500h7.600"/><path d="M4 21h16" stroke="var(--ac)" stroke-width="3"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',plus:'<path d="M12 5v14M5 12h14"/>'};
@@ -107,13 +108,13 @@ const api=async(path,opt={},again)=>{const r=await fetch(path,{credentials:'same
   return r};
 const flush=async()=>{
   if(!live||busy||!(dirty.size||lookDirty))return;busy=true;let err=null;const sentLook=lookDirty;lookDirty=false;
-  const n={},ids=[];let size=0;for(const id of dirty){const v=N.get(id)||{gone:gone.get(id)||Date.now()};size+=JSON.stringify(v).length;if(ids.length&&(size>1.2e6||ids.length>=500))break;n[id]=v;ids.push(id)}
+  const n={},ids=[];let size=0;for(const id of dirty){const v=N.get(id)||{gone:gone.get(id)||Date.now()};size+=JSON.stringify(v).length;if(ids.length&&(size>7e5||ids.length>=500))break;n[id]=v;ids.push(id)}
   for(const id of ids){dirty.delete(id);flying.add(id)}
-  try{await api('/api/notes',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({n,...(sentLook?{look}:{})})});for(const id of ids)flying.delete(id)}
+  try{const box={};await Promise.all(ids.map(async id=>box[id]=n[id].gone?n[id]:await vault.lockNote(id,n[id])));await api('/api/notes?v=2',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({n:box,...(sentLook?{look}:{})})});for(const id of ids)flying.delete(id)}
   catch(e){err=e;for(const id of ids){flying.delete(id);dirty.add(id)}if(sentLook)lookDirty=true}
   busy=false;stash();
   if(err){fails++;status('Not saved yet',true);
-    warn(err.status===401?'You have been logged out. Reload the page and log in again. Your latest changes are held in this browser.':err.code==='full'?'Your notebook is full, so new notes are not saving. Download a backup from More, then delete some old notes.':err.status===413||err.status===400?'One of your notes is too long to save. Try splitting it into smaller notes.':fails>1?'The connection dropped. Your changes are held in this browser and will save when it is back.':'');
+    warn(err.code==='reload'?'This site was updated. Reload the page to keep saving. Your latest changes are held in this browser.':err.status===401?'You have been logged out. Reload the page and log in again. Your latest changes are held in this browser.':err.code==='full'?'Your notebook is full, so new notes are not saving. Download a backup from More, then delete some old notes.':err.status===413||err.status===400?'One of your notes is too long to save. Try splitting it into smaller notes.':fails>1?'The connection dropped. Your changes are held in this browser and will save when it is back.':'');
     later(Math.min(60000,3000*2**Math.min(fails,5)))}
   else{fails=0;warn('');if(dirty.size||lookDirty)later(100);else status('Saved')}
 };
@@ -121,53 +122,86 @@ const take=n=>{let ch=false;for(const id in n){if(dirty.has(id)||flying.has(id))
     if(v.gone){if(mine&&mine.x<=v.gone){N.delete(id);gone.set(id,v.gone);ch=true}}
     else if(!(mine&&mine.x>=v.x)&&!(gone.get(id)>=v.x)){N.set(id,{...blank,...v});ch=true}}
   if(ch)idx=null;return ch};
-let pulling=null;
-const pull=()=>pulling??=(async()=>{let ch=false,more=true;while(more){const j=await(await api('/api/notes?since='+seq)).json();ch=take(j.n)||ch;more=j.more&&j.seq>seq;seq=j.seq;
+let pulling=null,unread=0;const bare=new Set(); // bare: notes from before locking, waiting to be locked
+const unlockAll=async n=>{const o={};await Promise.all(Object.entries(n).map(async([id,v])=>{if(v.gone)o[id]=v;else if(!v.e){o[id]=v;bare.add(id)}else try{o[id]=await vault.openNote(id,v);bare.delete(id)}catch{unread++}}));return o};
+const pull=()=>pulling??=(async()=>{let ch=false,more=true;while(more){const j=await(await api('/api/notes?v=2&since='+seq)).json();ch=take(await unlockAll(j.n))||ch;more=j.more&&j.seq>seq;seq=j.seq;
     if(j.look&&!lookDirty&&j.lookX!==lookX){lookX=j.lookX;if(JSON.stringify(j.look)!==JSON.stringify(look))setLook(j.look,true)}}return ch})().finally(()=>pulling=null);
 const poll=()=>{if(live&&!document.hidden&&!busy)pull().then(ch=>{if(ch)render()}).catch(()=>{})};
 addEventListener('visibilitychange',()=>{if(document.hidden){stash();flush()}else{active=Date.now();poll()}});
 addEventListener('focus',poll);addEventListener('online',()=>{flush();poll()});addEventListener('pagehide',()=>{stash();flush()});
 addEventListener('pointerdown',()=>active=Date.now());setInterval(()=>{if(Date.now()-active<180000)poll()},25000);
 const MAIN='nmain'; // the first big tab; a fixed id so two devices starting at once agree
-const upgrade=()=>{if(node('root').v)return;if(!kids('root').length)put(MAIN,{p:'root',t:TITLE});put('root',{v:1});if(N.has(MAIN)&&!kids(MAIN).length){ghost=uid();N.set(ghost,{...blank,p:MAIN});idx=null;return true}};
+const upgrade=()=>{if(unread||node('root').v)return;if(!kids('root').length)put(MAIN,{p:'root',t:TITLE});put('root',{v:1});if(N.has(MAIN)&&!kids(MAIN).length){ghost=uid();N.set(ghost,{...blank,p:MAIN});idx=null;return true}};
 const open=()=>{const fresh=upgrade();if(!opened){opened=true;$('wait').hidden=true;const h=location.hash.slice(1);if(N.has(h))zoom=h}
   if(!fresh&&!kids('root').length&&!ghost){ghost=uid();N.set(ghost,{...blank});idx=null}
   render();if(ghost&&matchMedia('(hover:hover)').matches)focus(ghost,'end')};
-const assets={upload:async b=>{if(b.size>4e6)throw{code:'too_large'};try{return await(await api('/api/pics',{method:'POST',headers:{'content-type':b.type||'application/octet-stream'},body:b})).json()}catch(e){throw{code:e.code==='full'?'quota_or_state':e.status===413?'too_large':'failed'}}}};
+const assets={upload:async b=>{if(b.size>4e6)throw{code:'too_large'};try{return await(await api('/api/pics',{method:'POST',headers:{'content-type':'application/octet-stream'},body:await vault.lockPic(new Uint8Array(await b.arrayBuffer()))})).json()}catch(e){throw{code:e.code==='full'?'quota_or_state':e.status===413?'too_large':'failed'}}}};
 const start=async()=>{const slow=setTimeout(()=>$('wait').textContent='Still reaching your notes. The connection is just slow.',8000);
   for(let i=0;;i++){try{await pull();break}catch(e){if(e.status===401)return showGate('Please log in again.');$('wait').textContent='Your notes could not be reached. Trying again…';await new Promise(r=>setTimeout(r,Math.min(20000,2000*2**i)))}}
   clearTimeout(slow);live=true;const p=ls.get(pendKey())||{};for(const id in p){const v=p[id],m=N.get(id);if(v.gone){if(m&&m.x<=v.gone){N.delete(id);gone.set(id,v.gone);dirty.add(id)}}else if((!m||m.x<v.x)&&!(gone.get(id)>=v.x)){N.set(id,{...blank,...v});dirty.add(id)}}
-  idx=null;status('Saved');if(dirty.size)later(50);open()};
+  idx=null;status('Saved');if(dirty.size)later(50);open();if(unread)warn(`${unread} notes could not be unlocked on this device. Nothing was changed. Log out and back in to try again.`);else relock().catch(()=>{})};
+/* pictures: fetched locked, opened here, shown from memory */
+const seen=new Map();
+const picBlob=async i=>{const u=new Uint8Array(await(await api('/api/pics/'+encodeURIComponent(i))).arrayBuffer()),p=vault.isLocked(u)?await vault.openPic(u):u,type=vault.picType(p);if(!type)throw 0;return new Blob([p],{type})};
+const picShow=(g,i)=>{if(!seen.has(i)){const p=picBlob(i).then(b=>URL.createObjectURL(b));p.catch(()=>seen.delete(i));seen.set(i,p)}seen.get(i).then(u=>g.src=u,()=>g.onerror?.())};
+/* one time: lock whatever was saved before locking existed, then remove the readable originals */
+const settled=async()=>{for(let i=0;i<120&&(dirty.size||flying.size||busy);i++)await new Promise(r=>setTimeout(r,500));return !(dirty.size||flying.size||busy)};
+const relock=async()=>{const old=new Set((await(await api('/api/pics')).json()).pics.filter(p=>!p.locked).map(p=>p.id));if(!bare.size&&!old.size)return;
+  status('Locking your notes…');for(const id of [...bare]){const n=N.get(id);if(n){N.set(id,{...n,x:Math.max(Date.now(),n.x+1)});dirty.add(id)}}bare.clear();later(0);
+  const moved=new Map();for(const id of [...N.keys()])for(const m of N.get(id)?.im||[]){if(!old.has(m.i))continue;
+    if(!moved.has(m.i))moved.set(m.i,(await assets.upload(await picBlob(m.i))).id);const n=N.get(id);if(n)put(id,{im:n.im.map(z=>z.i===m.i?{...z,i:moved.get(m.i)}:z)})}
+  render();if(!await settled())return;await pull();const used=new Set([...N.values()].flatMap(n=>n.im.map(m=>m.i)));
+  for(const i of old)if(!used.has(i))await api('/api/pics/'+i,{method:'DELETE'});toast('Your notes and pictures are now locked. Only you can read them.')};
 
 /* ---------- accounts ---------- */
 const keepLogin=()=>{for(const c of ['nf_jwt','nf_refresh']){const m=new RegExp('(?:^|; )'+c+'=([^;]*)').exec(document.cookie);if(m)document.cookie=`${c}=${m[1]}; path=/; secure; samesite=lax; max-age=2592000`}};
 auth.onAuthChange((e)=>{if(e!=='logout')keepLogin();else if(me&&!leaving)location.reload()});
 let leaving=false,mode='login',token=null;
 const gate=$('gate'),gm=(m,bad)=>{$('g-msg').textContent=m||'';$('g-msg').className=bad?'bad':''};
-const MODES={login:['Log in','Log in','current-password'],signup:['Create your account','Create account','new-password'],forgot:['Reset your password','Email me a link'],reset:['Choose a new password','Save password','new-password'],invite:['Choose a password','Open my notebook','new-password']};
-const setMode=m=>{mode=m;const [h,b,ac]=MODES[m];$('g-h').textContent=h;$('g-go').textContent=b;gm();const em=m==='login'||m==='signup'||m==='forgot';$('g-em').hidden=!em;$('g-email').required=em;$('g-pw').hidden=m==='forgot';$('g-pass').required=m!=='forgot';$('g-pass').value='';if(ac)$('g-pass').autocomplete=ac;$('g-pass').minLength=m==='login'?1:8;$('g-hint').hidden=m==='login';
-  $('g-swap').textContent=m==='login'?'New here? Create an account':'Already have an account? Log in';$('g-forgot').hidden=m!=='login';$('g-swap').hidden=m==='reset'||m==='invite'};
+const MODES={login:['Log in','Log in','current-password'],signup:['Create your account','Create account','new-password'],forgot:['Reset your password','Email me a link'],reset:['Choose a new password','Save password','new-password'],unlock:['Unlock your notes','Unlock','current-password'],newcode:['Get a new recovery code','Make a new code','current-password'],recover:['Enter your recovery code','Unlock my notes','off'],invite:['Choose a password','Open my notebook','new-password']};
+const setMode=m=>{mode=m;const [h,b,ac]=MODES[m];$('g-h').textContent=h;$('g-go').textContent=b;gm();const em=m==='login'||m==='signup'||m==='forgot';$('g-em').hidden=!em;$('g-email').required=em;$('g-pw').hidden=m==='forgot';$('g-pass').required=m!=='forgot';$('g-pass').value='';if(ac)$('g-pass').autocomplete=ac;const fresh=['signup','reset','invite'].includes(m);$('g-pass').minLength=fresh?8:1;$('g-hint').hidden=!fresh;$('g-pw').firstChild.data=m==='recover'?'Recovery code, or your old password':'Password';$('g-pass').type=m==='recover'?'text':'password';$('g-over').hidden=m!=='recover';$('g-back').hidden=m!=='newcode';$('g-main').hidden=false;$('g-code').hidden=true;
+  $('g-swap').textContent=m==='login'?'New here? Create an account':'Already have an account? Log in';$('g-forgot').hidden=m!=='login'&&m!=='unlock';$('g-swap').hidden=m!=='login'&&m!=='signup'&&m!=='forgot'};
 const showGate=m=>{gate.hidden=false;document.body.classList.add('out');setMode('login');gm(m)};
-const enterApp=u=>{me=u.id;keepLogin();gate.hidden=true;document.body.classList.remove('out');$('m-who').textContent=u.email||'';start()};
-const why=e=>{const m=String(e?.message||''),s=e?.status;if(s===429||/rate limit/i.test(m))return 'Too many tries. Wait about 15 minutes, and check your inbox and spam folder in the meantime.';if(/not confirmed/i.test(m))return 'Check your email and click the confirmation link first, then log in.';if(/already|exists|registered/i.test(m))return 'That email already has an account. Try logging in or resetting the password.';if(/signup.*(disabled|not allowed)|disabled/i.test(m))return 'New accounts are closed right now.';if(/invalid|no user|not found|grant/i.test(m)||s===400||s===401)return mode==='login'?'That email and password do not match.':'That link or address did not work. Please try again.';if(/password/i.test(m))return 'Please choose a stronger password.';return 'That did not work. Check your connection and try again.'};
-$('g-swap').onclick=()=>{setMode(mode==='login'?'signup':'login');$('g-email').focus()};$('g-forgot').onclick=()=>setMode('forgot');
+let who=null,box=null,newPw='';
+const getBox=async()=>box=await(await api('/api/vault')).json();
+const putBox=async data=>{await api('/api/vault',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({data,rev:box.rev})});await getBox()};
+/* show the code, and only go on once the person says they kept it */
+const giveCode=code=>new Promise(done=>{const c=vault.showCode(code);$('g-main').hidden=true;$('g-code').hidden=false;$('gc-code').textContent=c;$('gc-ok').checked=false;$('gc-go').disabled=true;
+  $('gc-ok').onchange=e=>$('gc-go').disabled=!e.target.checked;$('gc-copy').onclick=()=>navigator.clipboard.writeText(c).then(()=>$('gc-copy').textContent='Copied',()=>{});$('gc-save').onclick=()=>saveFile('rabbit-hole-recovery-code.txt','text/plain',`Rabbit hole notes recovery code\nAccount: ${who.email}\n\n${c}\n\nIf you forget your password, this is the only way back into your notes.\n`);
+  $('gc-go').onclick=()=>{$('g-code').hidden=true;$('g-main').hidden=false;$('gc-code').textContent='';done()}});
+/* logged in with a password in hand: open this person's lock, or make one the first time */
+const unlock=async(u,pw)=>{who=u;me=u.id;keepLogin();gm('Unlocking your notes…');await getBox();
+  if(!box.data){const k=await vault.create(me,pw);gate.hidden=false;document.body.classList.add('out');await giveCode(k.code);gm('One moment…');try{await putBox(k.data)}catch(e){if(e.status!==409)throw e;await getBox()}}
+  const raw=await vault.openWithPassword(me,box.data,pw);if(!raw){newPw=pw;setMode('recover');gm('Your password was reset, so your notes need the recovery code you saved.');return}
+  await vault.use(me,raw);enterApp(u)};
+const recover=async text=>{const raw=await vault.openWithCode(me,box.data,text)||await vault.openWithPassword(me,box.data,text);if(!raw)return gm('That code did not open your notes. Check it and try again.',true);await putBox(await vault.changePassword(me,box.data,raw,newPw));newPw='';await vault.use(me,raw);enterApp(who)};
+const enterApp=u=>{me=u.id;keepLogin();gate.hidden=true;document.body.classList.remove('out');$('m-who').textContent=u.email||'';$('g-pass').value='';if(!opened&&!live)start()};
+const why=e=>{const m=String(e?.message||''),s=e?.status;if(s===429||/rate limit/i.test(m))return 'Too many tries. Wait about 15 minutes, and check your inbox and spam folder in the meantime.';if(/not confirmed/i.test(m))return 'Check your email and click the confirmation link first, then log in.';if(/already|exists|registered/i.test(m))return 'That email already has an account. Try logging in or resetting the password.';if(/signup.*(disabled|not allowed)|disabled/i.test(m))return 'New accounts are closed right now.';if(/invalid|no user|not found|grant/i.test(m)||s===400||s===401)return mode==='unlock'?'That password does not match.':mode==='login'?'That email and password do not match.':'That link or address did not work. Please try again.';if(/password/i.test(m))return 'Please choose a stronger password.';return 'That did not work. Check your connection and try again.'};
+$('g-swap').onclick=()=>{setMode(mode==='login'?'signup':'login');$('g-email').focus()};$('g-forgot').onclick=()=>{setMode('forgot');gm('Have your recovery code ready. After you choose a new password, you will need it to unlock your notes.')};
 $('g-form').onsubmit=async e=>{e.preventDefault();const em=$('g-email').value.trim(),pw=$('g-pass').value,b=$('g-go');b.disabled=true;gm('One moment…');
-  try{if(mode==='login')enterApp(await auth.login(em,pw));
-    else if(mode==='signup'){const u=await auth.signup(em,pw);const now=await auth.getUser();if(now)enterApp(now);else{setMode('login');gm(`Almost there. We sent a link to ${em}. Click it to finish, and look in spam if it is not there.`)}}
+  try{if(mode==='login')await unlock(await auth.login(em,pw),pw);
+    else if(mode==='unlock')await unlock(await auth.login(who.email,pw),pw);
+    else if(mode==='recover')await recover(pw);
+    else if(mode==='newcode'){await getBox();const raw=await vault.openWithPassword(me,box.data,pw);if(!raw)gm('That password does not match.',true);else{const k=await vault.changeCode(me,box.data,raw);await giveCode(k.code);await putBox(k.data);enterApp(who);toast('Your new recovery code works now. The old one does not.')}}
+    else if(mode==='signup'){const u=await auth.signup(em,pw);const now=await auth.getUser();if(now)await unlock(now,pw);else{setMode('login');gm(`Almost there. We sent a link to ${em}. Click it to finish, and look in spam if it is not there.`)}}
     else if(mode==='forgot'){try{await auth.requestPasswordRecovery(em)}catch(x){if(x?.status===429||!x?.status)throw x}gm('If that email has an account, a reset link is on its way.')}
-    else if(mode==='reset')enterApp(await auth.updateUser({password:pw}));
-    else enterApp(await auth.acceptInvite(token,pw))}
+    else if(mode==='reset')await unlock(await auth.updateUser({password:pw}),pw);
+    else await unlock(await auth.acceptInvite(token,pw),pw)}
   catch(x){gm(why(x),true)}b.disabled=false};
 const boot=async()=>{
-  $('m-out').onclick=async()=>{await flush();if(dirty.size&&!$('m-out').dataset.sure){$('m-out').dataset.sure=1;$('m-out').textContent='Some changes have not saved. Log out anyway';return}leaving=true;ls.set(pendKey(),null);await auth.logout().catch(()=>{});location.href='/'};
+  $('m-code').onclick=()=>{$('morep').hidden=true;gate.hidden=false;document.body.classList.add('out');setMode('newcode');gm('Enter your password first. Your old code stops working once you save the new one.')};
+  $('g-back').onclick=()=>{gate.hidden=true;document.body.classList.remove('out')};
+  $('g-over').onclick=async()=>{const b=$('g-over');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to erase all my notes for good';setTimeout(()=>{delete b.dataset.sure;b.textContent='I have neither. Erase my notes and start over'},6000);return}
+    b.disabled=true;try{await api('/api/account?keep=login',{method:'DELETE'});ls.set(pendKey(),null);await unlock(who,newPw)}catch{gm('That did not work. Try again in a minute.',true)}b.disabled=false};
+  $('m-out').onclick=async()=>{await flush();if(dirty.size&&!$('m-out').dataset.sure){$('m-out').dataset.sure=1;$('m-out').textContent='Some changes have not saved. Log out anyway';return}leaving=true;ls.set(pendKey(),null);await vault.forget();await auth.logout().catch(()=>{});location.href='/'};
   $('m-bye').onclick=async()=>{const b=$('m-bye');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to erase everything';setTimeout(()=>{delete b.dataset.sure;b.textContent='Delete my account'},6000);return}
-    b.disabled=true;try{await api('/api/account',{method:'DELETE'});leaving=true;ls.set(pendKey(),null);await auth.logout().catch(()=>{});location.href='/'}catch{b.disabled=false;toast('That did not work, so nothing more was erased. Try again in a minute.')}};
+    b.disabled=true;try{await api('/api/account',{method:'DELETE'});leaving=true;ls.set(pendKey(),null);await vault.forget();await auth.logout().catch(()=>{});location.href='/'}catch{b.disabled=false;toast('That did not work, so nothing more was erased. Try again in a minute.')}};
   let cb=null;try{cb=await auth.handleAuthCallback()}catch{showGate();gm('That link has expired or was already used. Log in, or ask for a new one.',true);return}
   if(cb)history.replaceState(null,'','/');
   if(cb?.type==='recovery'){showGate();setMode('reset');return}
   if(cb?.type==='invite'){token=cb.token;showGate();setMode('invite');return}
   await auth.refreshSession().catch(()=>null);const u=await auth.getUser().catch(()=>null);
-  if(u)return enterApp(u);showGate();
+  if(u){who=u;me=u.id;if(await vault.resume(me))return enterApp(u);showGate();setMode('unlock');gm(`Hi, ${u.email}. Enter your password to unlock your notes on this device.`);return}showGate();
   auth.getSettings().catch(()=>{gm('Accounts are not switched on for this site yet.',true)})};
 
 /* ---------- drawing the outline ---------- */
@@ -179,7 +213,7 @@ const mkRow=id=>{const li=document.createElement('li');li.dataset.id=id;
   li._tx=li.querySelector('.tx');li._im=li.querySelector('.ims');li._k=li.lastElementChild;els.set(id,li);return li};
 const ups=new Map();
 const pics=(id,n,box)=>{const u=ups.get(id)||[],key=JSON.stringify([n.im,u]);if(box._key===key)return;box._key=key;box.replaceChildren(
-  ...n.im.map((m,i)=>{const b=document.createElement('button');b.className=m.w||'m';b.dataset.i=i;b.ariaLabel='Open picture';const g=new Image();g.src=picUrl(m.i);g.alt='Picture in note';g.draggable=false;g.onerror=()=>{b.textContent='Picture unavailable'};b.append(g);return b}),
+  ...n.im.map((m,i)=>{const b=document.createElement('button');b.className=m.w||'m';b.dataset.i=i;b.ariaLabel='Open picture';const g=new Image();g.alt='Picture in note';g.draggable=false;g.onerror=()=>{b.textContent='Picture unavailable'};picShow(g,m.i);b.append(g);return b}),
   ...u.map(s=>{const b=document.createElement('button');b.className='up';const g=new Image();g.src=s;g.alt='Picture being added';b.append(g);return b}))};
 let hits=null;
 const sync=(ul,ids,depth)=>{let ref=ul.firstChild;const next=[]; // place this level first, then go deeper: rows can move between levels
@@ -318,7 +352,7 @@ const addPics=async(id,files)=>{
     try{const r=await assets.upload(await shrink(f));if(node(id))act(()=>put(id,{im:[...node(id).im,{i:r.id,w:'m'}]}),true)}
     catch(e){toast(e?.code==='quota_or_state'?'Your picture space is full, so that one was not added.':e?.code==='too_large'?'That picture is too big to add.':'That picture could not be added. Try a JPG or PNG.')}
     ups.set(id,(ups.get(id)||[]).filter(x=>x!==u));if(!ups.get(id).length)ups.delete(id);URL.revokeObjectURL(u);render()}};
-const showPic=(id,i)=>{const m=node(id).im[i];if(!m)return;const b=$('big');b.innerHTML='<img alt="Picture"><div></div>';b.firstChild.src=picUrl(m.i);
+const showPic=(id,i)=>{const m=node(id).im[i];if(!m)return;const b=$('big');b.innerHTML='<img alt="Picture"><div></div>';picShow(b.firstChild,m.i);
   const size=w=>()=>{act(()=>put(id,{im:node(id).im.map((x,j)=>j===i?{...x,w}:x)}));b.hidden=true};
   for(const [l,f] of [['Small',size('s')],['Medium',size('m')],['Large',size('l')],['Remove',()=>{act(()=>put(id,{im:node(id).im.filter((_,j)=>j!==i)}));b.hidden=true;toast('Picture removed.','Undo',()=>swing(undos,redos))}],['Close',()=>b.hidden=true]]){const x=document.createElement('button');x.textContent=l;x.onclick=f;b.lastChild.append(x)}
   b.onclick=e=>{if(e.target===b)b.hidden=true};b.hidden=false;b.lastChild.lastChild.focus()};
@@ -450,15 +484,14 @@ mq.addEventListener('change',applyLook);const themeObs=new MutationObserver(appl
 
 /* ---------- more: shortcuts, import, export ---------- */
 const M=isMac?'⌘':'Ctrl';
-$('morep').innerHTML=closeB('More')+`<h3>Account</h3><p style="margin:0" id="m-who"></p><button class="wide" id="m-out">Log out</button><h3>Bring in old notes</h3><p style="margin:0">Paste a list into any note and it keeps its levels. Or open a full backup, a Workflowy export (OPML) or a text file.</p><button class="wide" id="m-imp">Open a file</button>
-<h3>Keep a copy</h3><button class="wide" id="m-bak">Download full backup</button><button class="wide" id="m-txt">Download as text</button><button class="wide" id="m-copy">Copy everything</button><p style="font-size:14px;color:var(--dim)">Copies include your words and links. The full backup holds everything, with pictures, colors and formatting. Open it here to bring it all back. The text file has words and levels only.</p>
+$('morep').innerHTML=closeB('More')+`<h3>Account</h3><p style="margin:0" id="m-who"></p><button class="wide" id="m-code">Get a new recovery code</button><button class="wide" id="m-out">Log out</button><h3>Bring in old notes</h3><p style="margin:0">Paste a list into any note and it keeps its levels. Or open a full backup, a Workflowy export (OPML) or a text file.</p><button class="wide" id="m-imp">Open a file</button>
+<h3>Keep a copy</h3><button class="wide" id="m-bak">Download full backup</button><button class="wide" id="m-txt">Download as text</button><button class="wide" id="m-copy">Copy everything</button><p style="font-size:14px;color:var(--dim)">Copies include your words and links. The full backup holds everything, with pictures, colors and formatting. Open it here to bring it all back. The text file has words and levels only. These files are not locked, so keep them somewhere safe.</p>
 <h3>Keys</h3><dl>${[['Enter','New note'],['Shift Enter','New line in the same note'],['Tab','Go one level deeper'],['Shift Tab','Come back out'],[M+' ↑ / ↓','Fold / open a note'],['Click a bullet','Go inside that note'],[M+' .','Go inside'],[M+' Shift .','Go back out'],['Drag a bullet','Move it. Drag left or right to change its level'],['Shift Tab, repeated','All the way left makes a big tab'],['Alt Shift ↑ / ↓','Move up / down'],[M+' Enter','Mark done'],['Shift ↑ / ↓','Select several notes'],[M+' B, I, U','Bold, italic, underline'],[M+' K','Add a link'],[M+' Z','Undo'],[M+' F','Search'],['Esc','Select the note']].map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('')}</dl><h3>Leave for good</h3><p style="margin:0">This erases your account, notes and pictures. It cannot be undone, so download a backup first.</p><button class="wide" id="m-bye">Delete my account</button>`;
 const all=()=>kids('root').map(tree);
 const saveFile=(name,type,s)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast('Saved to your downloads.')};
-const picUrl=i=>'/api/pics/'+encodeURIComponent(i);
 const asData=b=>new Promise((y,n)=>{const r=new FileReader();r.onload=()=>y(r.result);r.onerror=n;r.readAsDataURL(b)});
 const backup=async()=>{toast('Packing everything up…');const notes=all();let lost=0;const q=[...notes];
-  while(q.length){const n=q.pop();q.push(...n.kids);for(const m of n.im)try{const a=await fetch(picUrl(m.i));if(!a.ok)throw 0;m.data=await asData(await a.blob());delete m.i}catch{lost++}n.im=n.im.filter(m=>m.data)}
+  while(q.length){const n=q.pop();q.push(...n.kids);for(const m of n.im)try{m.data=await asData(await picBlob(m.i));delete m.i}catch{lost++}n.im=n.im.filter(m=>m.data)}
   const s=JSON.stringify({app:'rabbit-hole-notes',v:1,look,notes});await saveFile('rabbit-hole-backup.json','application/json',s);if(lost)toast(`${lost} pictures could not be packed. Everything else is in the file.`)};
 const restore=async s=>{let o;try{o=JSON.parse(s)}catch{}if(o?.app!=='rabbit-hole-notes'||!Array.isArray(o.notes))return toast('That file is not a Rabbit hole backup.');
   const jobs=[],fix=l=>(Array.isArray(l)?l:[]).map(n=>({t:safe(String(n.t||'')),d:n.d?1:0,h:n.h?1:0,c:n.c?1:0,k:COL.includes(n.k)?n.k:'',im:[],kids:fix(n.kids),got:id=>{for(const m of n.im||[])if(/^data:image\/(png|jpeg|gif|webp);base64,/.test(m.data||''))jobs.push([id,m])}})),l=fix(o.notes);

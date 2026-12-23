@@ -6,22 +6,16 @@ const db = getDatabase();
 const MAX_NOTES = 40000;
 const ID = /^[a-z0-9]{1,40}$/;
 
-const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v.replaceAll("\u0000", "") : null);
-const bit = (v: unknown) => (v ? 1 : 0);
+const LOCKED = /^[A-Za-z0-9+/]+={0,2}$/;
 
-/** Rebuild a note field by field, so only known shapes are ever stored. */
-function note(v: any, x: number) {
-  const p = str(v.p, 40), o = str(v.o, 2000), t = str(v.t, 200_000), k = str(v.k ?? "", 12);
-  if (p === null || o === null || t === null || k === null) return null;
-  const im = (Array.isArray(v.im) ? v.im : []).slice(0, 200)
-    .filter((i: any) => typeof i?.i === "string" && /^[a-f0-9-]{36}$/.test(i.i))
-    .map((i: any) => ({ i: i.i, w: ["s", "m", "l"].includes(i.w) ? i.w : "m" }));
-  return { p, o, t, k, c: bit(v.c), d: bit(v.d), h: bit(v.h), im, x, ...(v.v ? { v: 1 } : {}) };
-}
+/** Notes arrive already locked in the browser. Anything readable is turned away. */
+const note = (v: any, x: number) => (v.x === x && typeof v.e === "string" && v.e.length <= 900_000 && LOCKED.test(v.e) ? { e: v.e, x } : null);
 
 export default async (req: Request) => {
   const me = await who(req);
   if (me instanceof Response) return me;
+  // pages opened before notes were locked must reload rather than misread them
+  if (new URL(req.url).searchParams.get("v") !== "2") return fail(409, "reload");
 
   if (req.method === "GET") {
     const since = Math.max(0, Number(new URL(req.url).searchParams.get("since")) || 0);
