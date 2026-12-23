@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Rabbit hole notes</title>
+<meta name="description" content="An endless nested notebook: big tabs, notes inside notes, pictures and links, and a look you choose. Sign up and pick up on any device.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Karla:ital,wght@0,400;0,700;1,400&family=Inter:wght@400;700&family=Lora:ital,wght@0,400;0,700;1,400&family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=Special+Elite&family=Patrick+Hand&family=Caveat:wght@400;700&family=Comfortaa:wght@400;700&family=Fredoka:wght@400;600&family=VT323&display=swap">
+<link rel="stylesheet" href="/app.css">
+</head><body>
+<div id="gate" hidden><section><h1>Rabbit hole notes</h1><p>One endless list for everything in your head. Put notes inside notes as deep as you like, paste in pictures and links, then fold it all back up.</p><ol><li style="font-size:26px">Everything</li><li style="font-size:22px;margin-left:34px">Things I want to write</li><li style="font-size:19px;margin-left:68px">The essay about the lake</li><li style="font-size:17px;margin-left:102px">Open with the canoe</li><li style="font-size:15px;margin-left:136px">Whose canoe was it?</li></ol></section>
+<section id="g-card"><h2 id="g-h">Log in</h2><form id="g-form"><label id="g-em">Email<input id="g-email" type="email" autocomplete="username" required></label><label id="g-pw">Password<input id="g-pass" type="password" autocomplete="current-password" required><span id="g-hint" hidden>At least 8 characters.</span></label><button id="g-go">Log in</button></form><p id="g-msg" role="status"></p><div id="g-links"><button id="g-swap">New here? Create an account</button><button id="g-forgot">Forgot your password?</button></div><p id="g-fine">Other members cannot see your notes. The person who runs this site has access to its database, so keep passwords and account numbers out of here.</p></section></div>
+<header>
+<div class="bar" id="top">
+<input id="q" type="search" placeholder="Search" aria-label="Search notes" autocomplete="off">
+<button id="today" title="Jump to today's entry"></button><button id="fold" title="Fold everything"></button><button id="unfold" title="Open everything"></button><button id="look" title="Change the look"></button><button id="more" title="Shortcuts, import, export"></button>
+</div>
+<div class="bar" id="fmt"></div>
+</header>
+<p id="warn" hidden></p>
+<main tabindex="-1"><div id="page">
+<nav id="crumb"></nav>
+<div id="head"><div class="tx" contenteditable="true" role="textbox" aria-label="Title" data-ph="Untitled"></div></div>
+<p class="note" id="wait">Opening your notes…</p>
+<ul id="list"></ul>
+<button id="add" hidden></button>
+</div></main>
+<aside id="lookp" hidden aria-label="Look"></aside>
+<aside id="morep" hidden aria-label="More"></aside>
+<div id="cols" class="pop" hidden></div>
+<div id="linkp" class="pop" hidden><form id="linkf"><input id="linku" placeholder="Paste a web address" aria-label="Web address" autocomplete="off"><button>Link it</button></form></div>
+<div id="big" hidden></div>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="pic" accept="image/*" multiple hidden><input type="file" id="imp" accept=".json,.opml,.xml,.txt,.md" hidden>
+<script type="module" src="/app.js"></script>
+</body></html>
